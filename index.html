@@ -1637,6 +1637,32 @@ function wRingkas(t,s){
     (lanjut?('<br><b>Tindak lanjut.</b> '+esc(lanjut)):'');
 }
 
+/* daftar evidence satu tugas, dipakai di tabel halaman 1 */
+function evRingkas(t,s,urls){
+  urls=urls||{};
+  let baris=[];
+  if(t.scope==='mod'){
+    (t.ev||[]).forEach(function(x,i){
+      const c=(s.evid||{})[x.id]||{};
+      const ada=evAda(c);
+      let isi;
+      if(c.path) isi=tautan(urls[c.path],c.fileName,c.size);
+      else if(safeUrl(c.link)) isi=tautan(safeUrl(c.link),wCut(c.link,60),0);
+      else if(c.fileName) isi=esc(c.fileName)+' <span style="color:#777">(tidak tersimpan)</span>';
+      else isi='<span style="color:#888">belum ada lampiran</span>';
+      baris.push('<span style="font-weight:bold;color:'+(ada?'#1b7a3a':'#b00')+'">'+
+        (ada?'&#10003;':'&#10007;')+'</span> '+(i+1)+'. '+esc(x.label)+' — '+isi);
+    });
+  }else{
+    const c=s.answers||{};
+    if(c.path) baris.push('<span style="font-weight:bold;color:#1b7a3a">&#10003;</span> Berkas — '+tautan(urls[c.path],c.fileName,c.size));
+    else if(c.fileName) baris.push('<span style="font-weight:bold;color:#b00">&#10007;</span> Berkas — '+esc(c.fileName)+' <span style="color:#777">(tidak tersimpan)</span>');
+    if(safeUrl(c.link)) baris.push('<span style="font-weight:bold;color:#1b7a3a">&#10003;</span> Tautan — '+tautan(safeUrl(c.link),wCut(c.link,60),0));
+    if(!baris.length) baris.push('<span style="color:#888">tanpa lampiran</span>');
+  }
+  return baris.join('<br>');
+}
+
 /* kumpulkan seluruh path berkas pada komponen ini, lalu buat tautan bertanda tangan */
 async function signedMap(pid,tasks){
   const paths=[];
@@ -1666,8 +1692,7 @@ function buildWordDoc(pid,key,urls){
   const a=assess(pid,compAssessKey(key));
   const sc=(key==='mod')?modScore(pid):cpScore(pid,Number(key.replace('cp','')));
   const dinilai=tasks.filter(t=>{const s=sub(t.id,pid); return s&&valScore(t,s.validation);}).length;
-  const terkirim=tasks.filter(t=>subStatus(t.id,pid)!=='belum');
-  const stLabel={menunggu:'Menunggu validasi',revisi:'Revisi menunggu validasi',selesai:'Sudah dinilai'};
+
 
   /* ---------- tabel penilaian dan validasi ---------- */
   let baris='';
@@ -1679,129 +1704,17 @@ function buildWordDoc(pid,key,urls){
          (s.submitCount>1?(' · revisi '+(s.submitCount-1)+'x'):''))
       : 'belum dikirim';
     baris+='<tr>'+
-      '<td rowspan="2" valign="top" style="'+TD+'"><b>'+esc(t.code)+'</b><br>'+esc(t.title)+'<br>'+
+      '<td rowspan="3" valign="top" style="'+TD+'"><b>'+esc(t.code)+'</b><br>'+esc(t.title)+'<br>'+
         '<span style="'+KET+'">'+esc(kirim)+'</span></td>'+
       '<td align="center" style="'+TD+';text-align:center">'+
         '<p style="'+LBL+'">PENDAMPING</p><p style="'+NUM+'">'+(n||'—')+'</p></td>'+
       '<td style="'+TD+'">'+(s.submitCount?wRingkas(t,s):'<i style="color:#888">Peserta belum mengirim tugas ini.</i>')+'</td></tr>'+
+      '<tr><td colspan="2" style="'+TD+';background:#fafbfd">'+
+        '<p style="'+LBL+'">EVIDENCE</p>'+
+        '<span style="font-size:8.5pt">'+(s.submitCount?evRingkas(t,s,urls):'<span style="color:#888">belum ada lampiran</span>')+'</span></td></tr>'+
       '<tr><td align="center" style="'+TD+';'+GREY+';height:46pt;text-align:center">'+
         '<p style="'+LBL+'">MENTOR UTAMA</p>'+kotakIsian()+'</td>'+
       '<td style="'+TD+';'+GREY+'"><p style="'+LBL+'">KETERANGAN MENTOR UTAMA</p></td></tr>';
-  });
-
-  /* ---------- lampiran ---------- */
-  let lamp='';
-  terkirim.forEach(function(t,ix){
-    const s=sub(t.id,pid)||{}, v=s.validation||{};
-    const md=(t.scope==='mod')?MOD(t.moduleId):null;
-    const subline=(t.scope==='mod')
-      ? [md?md.facilitator:'', md?md.session:'', 'Tenggat '+fdate(t.due), md?md.competency:''].filter(Boolean).join(' · ')
-      : [CP(t.cp).name, 'Tenggat '+fdate(t.due)].filter(Boolean).join(' · ');
-
-    const info='<table width="100%" cellspacing="0" cellpadding="0" style="'+TBL+'">'+
-      '<tr><td width="20%" style="'+TDK+'">Status</td>'+
-        '<td style="'+TDL+'">'+esc(stLabel[subStatus(t.id,pid)]||'')+'</td>'+
-        '<td width="20%" style="'+TDK+'">Nilai Pendamping</td>'+
-        '<td width="14%" style="'+TDL+';text-align:center;font-size:12pt;font-weight:bold;color:#1b3a6b">'+
-          (valScore(t,v)||'—')+'</td></tr>'+
-      '<tr><td style="'+TDK+'">Dikirim</td>'+
-        '<td style="'+TDL+'">'+fstamp(s.submittedAt)+' · '+
-          (pastDueAt(t,s.submittedAt)?'setelah tenggat':'sebelum tenggat')+
-          ((s.submitCount||1)>1?(' · revisi '+((s.submitCount||1)-1)+'x'):'')+'</td>'+
-        '<td style="'+TDK+'">Dinilai oleh</td>'+
-        '<td style="'+TDL+'">'+(v.at?(esc(v.by||'')+'<br><span style="'+KET+'">'+fstamp(v.at)+'</span>'):'—')+'</td></tr></table>';
-
-    /* apa yang dikerjakan */
-    let kerja;
-    if(t.scope==='mod'){
-      kerja='<table width="100%" cellspacing="0" cellpadding="0" style="'+TBL+'">'+
-        '<tr><th width="7%" style="'+THL+';text-align:center">No</th>'+
-        '<th width="30%" style="'+THL+'">Poin</th><th style="'+THL+'">Jawaban peserta</th></tr>'+
-        (t.act||[]).map(function(x,i){
-          const val=(s.answers||{})[x.id];
-          return '<tr><td style="'+TDL+';text-align:center">'+(i+1)+'</td>'+
-            '<td style="'+TDL+'">'+esc(x.label)+'</td>'+
-            '<td style="'+TDL+'">'+(val?esc(wCut(val,400)):'<i style="color:#888">belum diisi</i>')+'</td></tr>';
-        }).join('')+'</table>';
-    }else{
-      kerja='<table width="100%" cellspacing="0" cellpadding="0" style="'+TBL+'"><tr><td style="'+TDL+'">'+
-        ((s.answers||{}).work?esc(wCut(s.answers.work,1200)):'<i style="color:#888">belum diisi</i>')+
-        '</td></tr></table>';
-    }
-
-    /* evidence */
-    let ev;
-    if(t.scope==='mod'){
-      ev='<table width="100%" cellspacing="0" cellpadding="0" style="'+TBL+'">'+
-        '<tr><th width="7%" style="'+THL+';text-align:center">No</th>'+
-        '<th width="34%" style="'+THL+'">Evidence yang diminta</th>'+
-        '<th width="8%" style="'+THL+';text-align:center">Ada</th>'+
-        '<th style="'+THL+'">Berkas / tautan</th></tr>'+
-        (t.ev||[]).map(function(x,i){
-          const c=(s.evid||{})[x.id]||{};
-          const ada=evAda(c);
-          let isi='<i style="color:#888">belum ada lampiran</i>';
-          if(c.path) isi=tautan(urls[c.path],c.fileName,c.size);
-          else if(safeUrl(c.link)) isi=tautan(safeUrl(c.link),c.link,0);
-          else if(c.fileName) isi=esc(c.fileName)+' <span style="color:#777">(tidak tersimpan)</span>';
-          return '<tr><td style="'+TDL+';text-align:center">'+(i+1)+'</td>'+
-            '<td style="'+TDL+'">'+esc(x.label)+'</td>'+
-            '<td style="'+TDL+';text-align:center;font-weight:bold;color:'+(ada?'#1b7a3a':'#b00')+'">'+
-              (ada?'&#10003;':'&#10007;')+'</td>'+
-            '<td style="'+TDL+'">'+isi+(c.note?('<br><span style="font-size:8pt;color:#666">'+esc(c.note)+'</span>'):'')+
-            '</td></tr>';
-        }).join('')+'</table>';
-    }else{
-      const c=s.answers||{};
-      let rows='';
-      if(c.path) rows+='<tr><td style="'+TDK+'">Berkas</td><td style="'+TDL+'">'+tautan(urls[c.path],c.fileName,c.size)+'</td></tr>';
-      else if(c.fileName) rows+='<tr><td style="'+TDK+'">Berkas</td><td style="'+TDL+'">'+esc(c.fileName)+' <span style="color:#777">(tidak tersimpan)</span></td></tr>';
-      if(safeUrl(c.link)) rows+='<tr><td style="'+TDK+'">Tautan</td><td style="'+TDL+'">'+tautan(safeUrl(c.link),c.link,0)+'</td></tr>';
-      if(!rows) rows='<tr><td style="'+TDL+'"><i style="color:#888">tanpa lampiran</i></td></tr>';
-      ev='<table width="100%" cellspacing="0" cellpadding="0" style="'+TBL+'">'+
-        (rows.indexOf('TDK')>=0||true?'<tr><th width="20%" style="'+THL+'">Jenis</th><th style="'+THL+'">Berkas / tautan</th></tr>':'')+
-        rows+'</table>';
-    }
-
-    /* penilaian mentor pendamping */
-    let nilai;
-    if(!v.at){
-      nilai='<table width="100%" cellspacing="0" cellpadding="0" style="'+TBL+'"><tr><td style="'+TDL+'">'+
-        '<i style="color:#888">Mentor Pendamping belum menilai tugas ini.</i></td></tr></table>';
-    }else if(t.scope==='mod'){
-      nilai='<table width="100%" cellspacing="0" cellpadding="0" style="'+TBL+'">'+
-        '<tr><th width="7%" style="'+THL+';text-align:center">No</th>'+
-        '<th width="46%" style="'+THL+'">Poin cek</th>'+
-        '<th width="9%" style="'+THL+';text-align:center">Nilai</th>'+
-        '<th style="'+THL+'">Catatan</th></tr>'+
-        (t.chk||[]).map(function(x,i){
-          const cv=(v.checks||{})[x.id]||{};
-          return '<tr><td style="'+TDL+';text-align:center">'+(i+1)+'</td>'+
-            '<td style="'+TDL+'">'+esc(x.label)+'</td>'+
-            '<td style="'+TDL+';text-align:center;font-weight:bold">'+(cv.score||'—')+'</td>'+
-            '<td style="'+TDL+'">'+esc(cv.note||'')+'</td></tr>';
-        }).join('')+'</table>'+
-        '<table width="100%" cellspacing="0" cellpadding="0" style="'+TBL+'">'+
-        '<tr><td width="22%" style="'+TDK+'">Catatan</td><td style="'+TDL+'">'+
-          (v.summary?esc(v.summary):'<i style="color:#888">tidak ada</i>')+'</td></tr>'+
-        '<tr><td width="22%" style="'+TDK+'">Tindak lanjut</td><td style="'+TDL+'">'+
-          (v.follow?esc(v.follow):'<i style="color:#888">tidak ada</i>')+'</td></tr></table>';
-    }else{
-      nilai='<table width="100%" cellspacing="0" cellpadding="0" style="'+TBL+'">'+
-        '<tr><td width="22%" style="'+TDK+'">Catatan improvement</td><td style="'+TDL+'">'+
-          (v.note?esc(v.note):'<i style="color:#888">tidak ada</i>')+'</td></tr></table>';
-    }
-
-    lamp+='<div style="page-break-before:always">'+
-      '<p style="font-size:8pt;color:#777;margin:0 0 6pt">LAMPIRAN '+(ix+1)+' dari '+terkirim.length+
-        ' &nbsp;·&nbsp; '+esc(label)+' &nbsp;·&nbsp; '+esc(p.name)+'</p>'+
-      '<p style="font-size:13pt;font-weight:bold;color:#1b3a6b;margin:0">'+esc(t.code)+' — '+esc(t.title)+'</p>'+
-      '<p style="font-size:8.5pt;color:#666;margin:0 0 8pt">'+esc(subline)+'</p>'+
-      info+
-      '<p style="'+SEC+'">APA YANG DIKERJAKAN PESERTA</p>'+kerja+
-      '<p style="'+SEC+'">EVIDENCE</p>'+ev+
-      '<p style="'+SEC+'">PENILAIAN MENTOR PENDAMPING</p>'+nilai+
-      '</div>';
   });
 
   const catatanKomponen=(a&&(a.summary||a.follow))
@@ -1863,7 +1776,7 @@ function buildWordDoc(pid,key,urls){
     '<td width="45%" style="border-top:0.5pt solid #000;padding-top:4pt">Mentor Utama<br>'+
       esc(lead?lead.name:'')+'</td><td width="10%"></td>'+
     '<td width="30%" style="border-top:0.5pt solid #000;padding-top:4pt">Tanggal</td></tr></table>'+
-  lamp+'</body></html>';
+  '</body></html>';
 }
 
 async function exportWord(pid,key){
