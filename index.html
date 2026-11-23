@@ -324,6 +324,7 @@ a.filechip{text-decoration:none}
 }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 </head>
 <body>
 <div id="app"></div>
@@ -824,9 +825,10 @@ function viewSummary(){
         '</div></div>'
     : '';
 
-  const addBtn=adm?(S.mentors.length
+  const xlsBtn=rows.length?'<button class="btn ghost" data-act="expxls">Download Excel</button>':'';
+  const addBtn=xlsBtn+(adm?(S.mentors.length
       ? '<button class="btn" data-act="pnew">Tambah peserta</button>'
-      : '<a class="btn ghost" href="#/mentor">Tambah mentor dulu</a>'):'';
+      : '<a class="btn ghost" href="#/mentor">Tambah mentor dulu</a>'):'');
 
   const head='<tr>'+
     sortTh('name','Peserta')+sortTh('lead','Mentor Utama')+sortTh('mentor','Mentor Pendamping')+
@@ -1801,6 +1803,152 @@ async function exportWord(pid,key){
 }
 
 /* ============================================================
+   Ekspor Ringkasan Kesiapan ke Excel
+   Satu lembar, susunannya mengikuti tabel di layar, dengan
+   warna yang sama untuk status dan kemajuan tugas.
+   ============================================================ */
+const XC={
+  navy:'1B3A6B', putih:'FFFFFF', garis:'C7D2E0', abu:'F1F4F9',
+  siapBg:'DCE9F7', siapTx:'15325C',
+  dampBg:'FBEFD9', dampTx:'9A5F0A',
+  belumBg:'FBE2E6', belumTx:'A3122B',
+  kosongBg:'F4F6FA', kosongTx:'8A97A8',
+  lengkapBg:'E3F3E8', lengkapTx:'1B7A3A',
+  sebagianBg:'FBEFD9', sebagianTx:'9A5F0A'
+};
+/* warna kepala tabel: identitas, lalu satu warna per komponen, lalu total */
+const XHEAD={
+  id:'1B3A6B',
+  komp:{mod:'2E5C9A', cp1:'3C6CAE', cp2:'4A7CC0', cp3:'588CD2', cp4:'669CE4'},
+  total:'C8102E'
+};
+const XBORDER={
+  top:{style:'thin',color:{rgb:XC.garis}}, bottom:{style:'thin',color:{rgb:XC.garis}},
+  left:{style:'thin',color:{rgb:XC.garis}}, right:{style:'thin',color:{rgb:XC.garis}}
+};
+function xcell(v,opt){
+  opt=opt||{};
+  const s={border:XBORDER,alignment:{vertical:'center',wrapText:!!opt.wrap}};
+  if(opt.bg) s.fill={fgColor:{rgb:opt.bg}};
+  s.font={color:{rgb:opt.tx||'16202E'}};
+  if(opt.bold) s.font.bold=true;
+  if(opt.size) s.font.sz=opt.size;
+  if(opt.align) s.alignment.horizontal=opt.align;
+  const c={v:(v==null?'':v), s:s};
+  c.t=(typeof v==='number')?'n':'s';
+  if(typeof v==='number'&&opt.dua) c.z='0.00';
+  return c;
+}
+function xjudul(v,opt){
+  opt=opt||{};
+  return {v:v,t:'s',s:{font:{bold:!!opt.bold,sz:opt.size||10,color:{rgb:opt.tx||'16202E'}}}};
+}
+function xStamp(){
+  const d=new Date();
+  return fdate(today())+', '+String(d.getHours()).padStart(2,'0')+':'+
+    String(d.getMinutes()).padStart(2,'0')+' WIB';
+}
+function statusWarna(key){
+  if(key==='siap')    return {bg:XC.siapBg, tx:XC.siapTx};
+  if(key==='damping') return {bg:XC.dampBg, tx:XC.dampTx};
+  if(key==='belum')   return {bg:XC.belumBg, tx:XC.belumTx};
+  return {bg:XC.kosongBg, tx:XC.kosongTx};
+}
+function progresWarna(done,total){
+  if(!total)        return {bg:XC.kosongBg, tx:XC.kosongTx};
+  if(done>=total)   return {bg:XC.lengkapBg, tx:XC.lengkapTx};
+  if(done>0)        return {bg:XC.sebagianBg, tx:XC.sebagianTx};
+  return {bg:XC.belumBg, tx:XC.belumTx};
+}
+
+function exportExcel(){
+  if(typeof XLSX==='undefined'){
+    alert('Pustaka Excel belum termuat. Muat ulang halaman, lalu coba lagi.');
+    return;
+  }
+  try{
+    const daftar=S.participants.slice().sort((a,b)=>a.name.localeCompare(b.name,'id'));
+    const hitung={siap:0,damping:0,belum:0,none:0};
+    daftar.forEach(p=>hitung[readiness(totalScore(p.id)).key]++);
+
+    /* ---------- keterangan di atas tabel ---------- */
+    const rows=[
+      [xjudul('LEAP BATCH 5 — RINGKASAN KESIAPAN PESERTA',{bold:true,size:14,tx:XC.navy})],
+      [xjudul('Diunduh',{bold:true}), xjudul(xStamp())],
+      [xjudul('Oleh',{bold:true}), xjudul(ME?ME.name:'')],
+      [xjudul('Jumlah peserta',{bold:true}), xjudul(daftar.length+' orang')],
+      [xjudul('Sebaran status',{bold:true}),
+       xjudul('Siap '+hitung.siap+' · Perlu Pendampingan '+hitung.damping+
+              ' · Belum Siap '+hitung.belum+' · Belum dinilai '+hitung.none)],
+      [xjudul('Cara baca',{bold:true}),
+       xjudul('Nilai berskala 1–3. Kolom "dinilai" berisi jumlah tugas yang sudah divalidasi mentor '+
+              'dibanding seluruh tugas pada komponen itu — hijau lengkap, kuning sebagian, merah belum ada.')],
+      []
+    ];
+
+    /* ---------- kepala tabel ---------- */
+    const kepala=[];
+    ['No','Peserta','Toko','Mentor Utama','Mentor Pendamping']
+      .forEach(h=>kepala.push([h,XHEAD.id]));
+    COMPKEYS.forEach(function(k){
+      const nm=(k==='mod')?'Tugas Modul':('CP'+k.replace('cp',''));
+      kepala.push([nm,XHEAD.komp[k]], [nm+' — dinilai',XHEAD.komp[k]]);
+    });
+    kepala.push(['Nilai Total',XHEAD.total], ['Status',XHEAD.total]);
+    const barisKepala=rows.length;
+    rows.push(kepala.map(h=>xcell(h[0],{bg:h[1],tx:XC.putih,bold:true,align:'center',wrap:true})));
+
+    /* ---------- isi ---------- */
+    daftar.forEach(function(p,ix){
+      const mn=M(p.mentorId), lead=M(p.leadId);
+      const tot=totalScore(p.id), rd=readiness(tot), w=statusWarna(rd.key);
+      const baris=[
+        xcell(ix+1,{align:'center'}),
+        xcell(p.name,{bold:true}),
+        xcell(p.store||''),
+        xcell(lead?lead.name:'belum ditetapkan',{tx:lead?null:XC.kosongTx}),
+        xcell(mn?mn.name:'belum ditetapkan',{tx:mn?null:XC.kosongTx})
+      ];
+      components(p.id).forEach(function(c){
+        const ts=compTasks(c.key);
+        const done=ts.filter(t=>subStatus(t.id,p.id)==='selesai').length;
+        const wn=statusWarna(readiness(c.score).key);
+        const wp=progresWarna(done,ts.length);
+        baris.push(xcell(c.score==null?'—':Number(c.score.toFixed(2)),
+          {bg:wn.bg,tx:wn.tx,bold:true,align:'center',dua:true}));
+        baris.push(xcell(ts.length?(done+' / '+ts.length):'—',
+          {bg:wp.bg,tx:wp.tx,align:'center'}));
+      });
+      baris.push(xcell(tot==null?'—':Number(tot.toFixed(2)),
+        {bg:w.bg,tx:w.tx,bold:true,align:'center',dua:true}));
+      baris.push(xcell(rd.label,{bg:w.bg,tx:w.tx,bold:true,align:'center'}));
+      rows.push(baris);
+    });
+
+    /* ---------- susun lembar ---------- */
+    const ws=XLSX.utils.aoa_to_sheet(rows);
+    const kol=kepala.length;
+    ws['!cols']=[{wch:5},{wch:30},{wch:24},{wch:22},{wch:22}]
+      .concat(COMPKEYS.reduce(a=>a.concat([{wch:13},{wch:13}]),[]))
+      .concat([{wch:12},{wch:20}]);
+    ws['!rows']=rows.map((_,i)=>i===barisKepala?{hpt:30}:{hpt:18});
+    ws['!autofilter']={ref:XLSX.utils.encode_range(
+      {s:{r:barisKepala,c:0},e:{r:rows.length-1,c:kol-1}})};
+    ws['!merges']=[{s:{r:0,c:0},e:{r:0,c:5}},
+      {s:{r:4,c:1},e:{r:4,c:10}},
+      {s:{r:5,c:1},e:{r:5,c:12}}];
+
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,ws,'Ringkasan Kesiapan');
+    XLSX.writeFile(wb,'LEAP5_Ringkasan_Kesiapan_'+today()+'.xlsx');
+    toast('Berkas Excel diunduh.');
+  }catch(e){
+    console.error(e);
+    alert('Gagal membuat berkas Excel: '+(e.message||e));
+  }
+}
+
+/* ============================================================
    EVENTS
    ============================================================ */
 function bind(){
@@ -1873,6 +2021,7 @@ function act(a,el){
     case 'toghist': OPEN['h:'+d.t]=!OPEN['h:'+d.t]; render(); break;
     case 'viewfile': viewFile(d.path,d.nm,d.mime); break;
     case 'expword': exportWord(d.p,d.c); break;
+    case 'expxls': exportExcel(); break;
     case 'drafmod': saveModTask(d.t,d.p,false); break;
     case 'drafcp': saveCPTask(d.t,d.p,false); break;
     case 'togall': {
