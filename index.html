@@ -2,6 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
+<meta name="app-build" content="2026-11-27.0214">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LEAP Batch 5 — Readiness Tracker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -251,6 +252,14 @@ a.filechip{text-decoration:none}
 .mbd iframe{width:100%; height:72vh; border:0; border-radius:var(--radius-s); background:#fff}
 .nopreview{text-align:center; padding:36px 16px; color:var(--muted)}
 .nopreview p{margin:0 0 14px}
+.updbar{position:fixed; left:0; right:0; z-index:220; display:flex; align-items:center; gap:12px;
+  flex-wrap:wrap; justify-content:center; padding:9px 16px; background:var(--navy); color:#fff;
+  font-size:.86rem; top:0; padding-top:calc(9px + env(safe-area-inset-top,0px))}
+.updbar button{background:#fff; color:var(--navy); border:0; border-radius:99px;
+  padding:5px 13px; font-size:.82rem; font-weight:600; cursor:pointer}
+.updbar button:hover{background:var(--ice)}
+html.hasupd .side, html.hasupd .topbar{top:42px}
+html.hasupd .wrap{padding-top:58px}
 .toast{
   position:fixed; left:50%; transform:translateX(-50%); bottom:26px; z-index:200;
   background:var(--navy-ink); color:#fff; padding:10px 18px; border-radius:99px; font-size:.86rem;
@@ -384,6 +393,35 @@ function today(){ return new Date().toISOString().slice(0,10); }
 function avg(a){ return a.length? a.reduce((x,y)=>x+y,0)/a.length : null; }
 function n1(x){ return x==null?'—':(Math.round(x*100)/100).toFixed(2); }
 function kb(n){ return n?Math.round(n/1024)+' KB':''; }
+
+/* ---------- pengecekan versi ---------- */
+/* Nomor versi diambil dari tag meta di kepala halaman. Aplikasi
+   sesekali mengambil ulang index.html dari server tanpa cache,
+   lalu membandingkan nomornya dengan yang sedang berjalan. */
+const APP_BUILD=(function(){
+  const m=document.querySelector('meta[name="app-build"]');
+  return m?m.getAttribute('content'):'';
+})();
+let UPD=false, CEKTERAKHIR=0;
+async function versiBaruAda(){
+  if(!APP_BUILD) return false;
+  try{
+    const res=await fetch('index.html?cekversi='+Date.now(),{cache:'no-store'});
+    if(!res.ok) return false;
+    const teks=await res.text();
+    const m=teks.match(/name="app-build" content="([^"]+)"/);
+    return !!(m && m[1] && m[1]!==APP_BUILD);
+  }catch(e){ return false; }
+}
+async function cekVersi(paksaMuatUlang){
+  const now=Date.now();
+  if(!paksaMuatUlang && now-CEKTERAKHIR < 300000) return;   // paling sering tiap 5 menit
+  CEKTERAKHIR=now;
+  const baru=await versiBaruAda();
+  if(!baru) return;
+  if(paksaMuatUlang){ location.reload(); return; }
+  if(!UPD){ UPD=true; document.documentElement.classList.add('hasupd'); render(); }
+}
 
 /* ---------- state ---------- */
 let OPEN={};          // tugas modul mana yang sedang dibuka isinya
@@ -705,12 +743,18 @@ window.addEventListener('hashchange',render);
    ============================================================ */
 function render(){
   const app=$('#app');
-  if(!ME){ app.innerHTML=viewLogin(); bind(); return; }
+  if(!ME){
+    app.innerHTML=(UPD?('<div class="updbar"><span>Versi baru aplikasi sudah tersedia.</span>'+
+      '<button data-act="reloadnow">Muat ulang sekarang</button></div>'):'')+viewLogin();
+    bind(); return;
+  }
   const parts=(location.hash||'#/ringkasan').replace(/^#\//,'').split('/');
   let body='';
   try{ body=route(parts,role()); }
   catch(e){ body='<div class="card"><div class="bd"><h3>Terjadi kesalahan</h3><p class="muted">'+esc(e.message)+'</p></div></div>'; }
-  app.innerHTML='<div class="shell">'+sidebar(parts[0])+'<div class="main">'+
+  const bilah=UPD?('<div class="updbar"><span>Versi baru aplikasi sudah tersedia.</span>'+
+    '<button data-act="reloadnow">Muat ulang sekarang</button></div>'):'';
+  app.innerHTML=bilah+'<div class="shell">'+sidebar(parts[0])+'<div class="main">'+
     '<div class="topbar"><button data-act="menu">☰</button><strong style="font-family:Questrial,sans-serif">LEAP Batch 5</strong>'+
     '<span class="small" style="margin-left:auto; opacity:.8">'+fdate(today())+'</span></div>'+
     '<div class="wrap">'+body+'</div></div></div>';
@@ -2029,6 +2073,7 @@ function act(a,el){
       if(SORT.key===k) SORT.dir=-SORT.dir; else { SORT.key=k; SORT.dir=(k==='name'||k==='mentor'||k==='lead'||k==='akses')?1:-1; }
       render(); break;
     }
+    case 'reloadnow': location.reload(); break;
     case 'login': doLogin(); break;
     case 'pwtoggle': {
       const f=document.getElementById('lp'), b=document.getElementById('pweye');
@@ -2106,6 +2151,10 @@ async function doLogin(){
   setBusy(true);
   const {error}=await SB.auth.signInWithPassword({email:loginEmail(user),password:pass});
   setBusy(false);
+  if(!error){
+    /* saat baru masuk belum ada pekerjaan yang bisa hilang, jadi aman dimuat ulang */
+    await cekVersi(true);
+  }
   if(error){
     console.error('Login gagal:',error);
     const detail=(error.message||'')+(error.status?(' (kode '+error.status+')'):'');
@@ -2610,6 +2659,12 @@ if(!SB){
     '<p class="small muted">Buka berkas index.html, lalu isi SUPABASE_URL dan SUPABASE_ANON di bagian paling atas skrip dengan milik project Supabase Anda.</p>'+
     '</div></div></div></div>';
 }else{
+  window.addEventListener('focus',function(){ if(ME) cekVersi(false); });
+  document.addEventListener('visibilitychange',function(){
+    if(!document.hidden && ME) cekVersi(false);
+  });
+  setInterval(function(){ if(ME) cekVersi(false); },15*60*1000);
+
   SB.auth.onAuthStateChange(function(event){
     if(event==='SIGNED_OUT'){ ME=null; render(); }
   });
