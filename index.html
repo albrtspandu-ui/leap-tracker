@@ -231,6 +231,13 @@ a.filechip{text-decoration:none}
 .filechip:hover{background:var(--ice); border-color:var(--navy)}
 .filechip .fi{font-size:.95rem}
 .filechip .muted{font-weight:400}
+.warnhd{display:flex; gap:12px; align-items:flex-start; margin-bottom:14px}
+.warnico{flex:0 0 38px; height:38px; border-radius:50%; background:var(--amber-soft); color:var(--amber);
+  display:flex; align-items:center; justify-content:center; font-size:1.15rem}
+.warnfiles{background:var(--surface-2); border:1px solid var(--line); border-radius:var(--radius-s);
+  padding:10px 12px; margin-bottom:14px}
+.warnchk{display:flex; gap:10px; align-items:flex-start; font-size:.86rem; color:var(--ink); cursor:pointer}
+.warnchk input{width:auto; margin-top:3px; flex:0 0 auto}
 .modal{position:fixed; inset:0; z-index:250; background:rgba(8,14,24,.72);
   display:flex; align-items:center; justify-content:center; padding:24px;
   padding-top:calc(24px + env(safe-area-inset-top,0px));
@@ -493,6 +500,52 @@ function evStatus(c){
   if(c&&c.fileName&&!c.path) return '<span class="pill belum">Berkas gagal tersimpan</span>';
   return '<span class="pill flat">Belum ada lampiran</span>';
 }
+/* Kotak peringatan sebelum berkas benar-benar diunggah.
+   Menjawab true kalau pengguna mencentang dan menekan Lanjut unggah. */
+function uploadWarning(files){
+  return new Promise(function(resolve){
+    const daftar=files.map(f=>'<p style="font-size:.86rem;margin:0 0 3px">'+
+      '<span class="fi">&#128206;</span> '+esc(f.name)+
+      ' <span class="muted">· '+kb(f.size)+'</span></p>').join('');
+    const ov=document.createElement('div');
+    ov.className='modal';
+    ov.innerHTML='<div class="mbox" style="max-width:480px">'+
+      '<div class="bd">'+
+        '<div class="warnhd"><span class="warnico">&#9888;</span>'+
+          '<div><h3 style="margin:0 0 5px">Perhatian sebelum mengunggah</h3>'+
+          '<p class="small muted" style="margin:0">Hindari mengunggah data konfidensial. '+
+          'Perhatikan data sensitif atau identitas pribadi, seperti nama dan NIK karyawan, '+
+          'nomor rekening, data gaji, atau foto pelanggan.</p></div></div>'+
+        '<div class="warnfiles"><div class="small muted" style="margin-bottom:4px">'+
+          'Akan diunggah ('+files.length+')</div>'+daftar+'</div>'+
+        '<label class="warnchk"><input type="checkbox" id="ackbox">'+
+          '<span>Saya sudah memeriksa isinya, dan menyamarkan data yang sensitif.</span></label>'+
+      '</div>'+
+      '<div class="savebar"><span class="small muted">Persetujuan ini dicatat beserta waktunya.</span>'+
+        '<div class="row"><button class="btn ghost" id="ackno">Batal</button>'+
+        '<button class="btn" id="ackyes" disabled>Lanjut unggah</button></div></div></div>';
+    document.body.appendChild(ov);
+    const box=ov.querySelector('#ackbox'), ya=ov.querySelector('#ackyes');
+    function tutup(hasil){ ov.remove(); document.removeEventListener('keydown',esckey); resolve(hasil); }
+    function esckey(e){ if(e.key==='Escape') tutup(false); }
+    box.addEventListener('change',function(){ ya.disabled=!box.checked; });
+    ya.addEventListener('click',function(){ if(box.checked) tutup(true); });
+    ov.querySelector('#ackno').addEventListener('click',function(){ tutup(false); });
+    ov.addEventListener('click',function(e){ if(e.target===ov) tutup(false); });
+    document.addEventListener('keydown',esckey);
+    setTimeout(function(){ box.focus(); },50);
+  });
+}
+async function catatAck(pid,tid,files){
+  try{
+    const {error}=await SB.from('upload_acks').insert({
+      participant_id:pid, task_id:tid, role:(ME?ME.role:null),
+      file_names:files.map(f=>f.name)
+    });
+    if(error) console.warn('Catatan persetujuan gagal disimpan:',error);
+  }catch(e){ console.warn('Catatan persetujuan gagal disimpan:',e); }
+}
+
 async function viewFile(path,name,mime){
   setBusy(true);
   const {data,error}=await SB.storage.from(BUCKET).createSignedUrl(path,3600);
@@ -2402,7 +2455,7 @@ function readModForm(t,prev){
   });
   return {answers:answers,evid:evid,files:files};
 }
-function saveModTask(tid,pid,kirim){
+async function saveModTask(tid,pid,kirim){
   const t=T(tid);
   const prev=S.submissions[subKey(tid,pid)]||{answers:{},evid:{},hist:[],submitCount:0};
   const f=readModForm(t,prev);
@@ -2412,9 +2465,15 @@ function saveModTask(tid,pid,kirim){
       Object.keys(f.evid).some(k=>f.evid[k].on||f.evid[k].link||f.evid[k].note||f.evid[k].fileName);
     if(!ada){ alert('Isi minimal satu jawaban Bagian A atau satu evidence Bagian B sebelum mengirim.'); return; }
   }
+  const berkas=Object.keys(f.files).map(k=>f.files[k]);
+  if(berkas.length){
+    const setuju=await uploadWarning(berkas);
+    if(!setuju) return;
+  }
   const answers=Object.assign({},f.answers);
   if(!kirim) answers.__draftAt=now; else delete answers.__draftAt;
   tx(async function(){
+    if(berkas.length) await catatAck(pid,tid,berkas);
     for(const slot of Object.keys(f.files)){
       const up=await uploadEvidence(f.files[slot],pid,tid,slot);
       f.evid[slot]=Object.assign({},f.evid[slot],up);
@@ -2461,7 +2520,7 @@ function saveModValidation(tid,pid){
 }
 
 /* ---------- tugas checkpoint ---------- */
-function saveCPTask(tid,pid,kirim){
+async function saveCPTask(tid,pid,kirim){
   const t=T(tid);
   const prev=S.submissions[subKey(tid,pid)]||{answers:{},hist:[],submitCount:0};
   const c=prev.answers||{};
@@ -2480,9 +2539,14 @@ function saveCPTask(tid,pid,kirim){
   if(kirim && !cur.work && !cur.link && !cur.fileName){
     alert('Isi uraian pengerjaan, atau lampirkan berkas atau tautan.'); return;
   }
+  if(file){
+    const setuju=await uploadWarning([file]);
+    if(!setuju) return;
+  }
   const now=new Date().toISOString();
   tx(async function(){
     if(file){
+      await catatAck(pid,tid,[file]);
       const up=await uploadEvidence(file,pid,tid,'cp');
       cur.path=up.path; cur.fileName=up.fileName; cur.size=up.size; cur.mime=up.mime;
     }
