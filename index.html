@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
-<meta name="app-build" content="2026-11-27.0214">
+<meta name="app-build" content="2026-11-27.2333">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LEAP Batch 5 — Readiness Tracker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -237,6 +237,7 @@ a.filechip{text-decoration:none}
   display:flex; align-items:center; justify-content:center; font-size:1.15rem}
 .warnfiles{background:var(--surface-2); border:1px solid var(--line); border-radius:var(--radius-s);
   padding:10px 12px; margin-bottom:14px}
+.pickrow{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
 .warnchk{display:flex; gap:10px; align-items:flex-start; font-size:.86rem; color:var(--ink); cursor:pointer}
 .warnchk input{width:auto; margin-top:3px; flex:0 0 auto}
 .modal{position:fixed; inset:0; z-index:250; background:rgba(8,14,24,.72);
@@ -540,11 +541,8 @@ function evStatus(c){
 }
 /* Kotak peringatan sebelum berkas benar-benar diunggah.
    Menjawab true kalau pengguna mencentang dan menekan Lanjut unggah. */
-function uploadWarning(files){
+function uploadWarning(){
   return new Promise(function(resolve){
-    const daftar=files.map(f=>'<p style="font-size:.86rem;margin:0 0 3px">'+
-      '<span class="fi">&#128206;</span> '+esc(f.name)+
-      ' <span class="muted">· '+kb(f.size)+'</span></p>').join('');
     const ov=document.createElement('div');
     ov.className='modal';
     ov.innerHTML='<div class="mbox" style="max-width:480px">'+
@@ -554,14 +552,15 @@ function uploadWarning(files){
           '<p class="small muted" style="margin:0">Hindari mengunggah data konfidensial. '+
           'Perhatikan data sensitif atau identitas pribadi, seperti nama dan NIK karyawan, '+
           'nomor rekening, data gaji, atau foto pelanggan.</p></div></div>'+
-        '<div class="warnfiles"><div class="small muted" style="margin-bottom:4px">'+
-          'Akan diunggah ('+files.length+')</div>'+daftar+'</div>'+
+        '<div class="warnfiles"><div class="small muted" style="margin:0">'+
+          'Setelah menekan Lanjut, jendela pemilihan berkas akan terbuka. '+
+          'Periksa dulu isi berkas yang akan Anda pilih.</div></div>'+
         '<label class="warnchk"><input type="checkbox" id="ackbox">'+
           '<span>Saya sudah memeriksa isinya, dan menyamarkan data yang sensitif.</span></label>'+
       '</div>'+
       '<div class="savebar"><span class="small muted">Persetujuan ini dicatat beserta waktunya.</span>'+
         '<div class="row"><button class="btn ghost" id="ackno">Batal</button>'+
-        '<button class="btn" id="ackyes" disabled>Lanjut unggah</button></div></div></div>';
+        '<button class="btn" id="ackyes" disabled>Lanjut, pilih berkas</button></div></div></div>';
     document.body.appendChild(ov);
     const box=ov.querySelector('#ackbox'), ya=ov.querySelector('#ackyes');
     function tutup(hasil){ ov.remove(); document.removeEventListener('keydown',esckey); resolve(hasil); }
@@ -573,6 +572,12 @@ function uploadWarning(files){
     document.addEventListener('keydown',esckey);
     setTimeout(function(){ box.focus(); },50);
   });
+}
+async function pickFile(sel){
+  const setuju=await uploadWarning();
+  if(!setuju) return;
+  const el=document.querySelector(sel);
+  if(el) el.click();
 }
 async function catatAck(pid,tid,files){
   try{
@@ -1236,7 +1241,10 @@ function taskCard(p,t,vEd,sEd,showRubric){
     workBlock='<label class="f"><span>Uraian pengerjaan</span><textarea data-work="'+t.id+'" placeholder="Apa yang Anda kerjakan dan hasilnya">'+esc(cur.work||'')+'</textarea></label>'+
       '<div class="grid g2">'+
       (allowFile?'<label class="f"><span>Unggah evidence <span class="muted">· maks 10 MB</span></span>'+
-        '<input type="file" data-up="'+t.id+'"></label>':'')+
+        '<input type="file" data-up="'+t.id+'" style="display:none">'+
+        '<span class="pickrow"><button class="btn ghost sm" data-act="pickfile" data-k="data-up" '+
+          'data-i="'+t.id+'">Pilih berkas</button>'+
+        '<span class="small muted" data-pick="'+t.id+'">belum ada berkas dipilih</span></span></label>':'')+
       (allowLink?'<label class="f"><span>Atau tautan evidence</span><input type="text" data-lk="'+t.id+'" value="'+esc(cur.link||'')+'" placeholder="https://..."></label>':'')+
       '</div>'+history+
       '<div class="row" style="gap:7px">'+fileChip(cur,'Berkas terakhir')+linkChip(cur.link)+'</div>'+
@@ -1341,7 +1349,10 @@ function modTaskCard(p,md,t,vEd,sEd){
       '<div style="margin:6px 0">'+evStatus(c)+'</div>'+
       '<div class="grid g2" style="margin-top:8px">'+
         (sEd?'<label class="f"><span>Unggah berkas <span class="muted">· maks 10 MB</span></span>'+
-          '<input type="file" data-evf="'+t.id+'|'+e.id+'"></label>':'')+
+          '<input type="file" data-evf="'+t.id+'|'+e.id+'" style="display:none">'+
+          '<span class="pickrow"><button class="btn ghost sm" data-act="pickfile" data-k="data-evf" '+
+            'data-i="'+t.id+'|'+e.id+'">Pilih berkas</button>'+
+          '<span class="small muted" data-pick="'+t.id+'|'+e.id+'">belum ada berkas dipilih</span></span></label>':'')+
         '<label class="f"><span>Tautan</span><input type="text" data-evl="'+t.id+'|'+e.id+'" value="'+esc(c.link||'')+'" '+(sEd?'':'disabled')+' placeholder="https://..."></label>'+
       '</div>'+
       '<label class="f"><span>Nama file / keterangan lampiran</span>'+
@@ -2054,6 +2065,16 @@ function bind(){
   });
   const lp=document.getElementById('lp');
   if(lp) lp.addEventListener('keydown',e=>{ if(e.key==='Enter') act('login'); });
+  document.querySelectorAll('[data-evf],[data-up]').forEach(function(inp){
+    const kunci=inp.getAttribute('data-evf')||inp.getAttribute('data-up');
+    inp.addEventListener('change',function(){
+      const lbl=document.querySelector('[data-pick="'+kunci+'"]');
+      if(!lbl) return;
+      const f=inp.files&&inp.files[0];
+      lbl.textContent=f?(f.name+' · '+kb(f.size)):'belum ada berkas dipilih';
+      lbl.className=f?'small':'small muted';
+    });
+  });
   document.querySelectorAll('[data-filt]').forEach(function(el){
     el.addEventListener('input',function(){
       const k=el.dataset.filt;
@@ -2074,6 +2095,7 @@ function act(a,el){
       render(); break;
     }
     case 'reloadnow': location.reload(); break;
+    case 'pickfile': pickFile('['+d.k+'="'+d.i+'"]'); break;
     case 'login': doLogin(); break;
     case 'pwtoggle': {
       const f=document.getElementById('lp'), b=document.getElementById('pweye');
@@ -2515,10 +2537,6 @@ async function saveModTask(tid,pid,kirim){
     if(!ada){ alert('Isi minimal satu jawaban Bagian A atau satu evidence Bagian B sebelum mengirim.'); return; }
   }
   const berkas=Object.keys(f.files).map(k=>f.files[k]);
-  if(berkas.length){
-    const setuju=await uploadWarning(berkas);
-    if(!setuju) return;
-  }
   const answers=Object.assign({},f.answers);
   if(!kirim) answers.__draftAt=now; else delete answers.__draftAt;
   tx(async function(){
@@ -2587,10 +2605,6 @@ async function saveCPTask(tid,pid,kirim){
   };
   if(kirim && !cur.work && !cur.link && !cur.fileName){
     alert('Isi uraian pengerjaan, atau lampirkan berkas atau tautan.'); return;
-  }
-  if(file){
-    const setuju=await uploadWarning([file]);
-    if(!setuju) return;
   }
   const now=new Date().toISOString();
   tx(async function(){
