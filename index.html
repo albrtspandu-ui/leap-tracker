@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
-<meta name="app-build" content="2026-11-27.2333">
+<meta name="app-build" content="2026-12-08.0413">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LEAP Batch 5 — Readiness Tracker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -322,6 +322,10 @@ html.hasupd .wrap{padding-top:58px}
   margin:20px 0 2px; padding-bottom:6px; border-bottom:1px solid var(--line)}
 .sech2 span{font-family:"IBM Plex Sans",sans-serif; font-size:.74rem; color:var(--muted); font-weight:400}
 .sech2 span::before{content:"· "}
+.pill.lead{background:#EDE4F8; color:#5B3A96}
+.leadbox{background:var(--surface-2); margin:0 -18px -18px; padding:14px 18px 16px;
+  border-top:2px solid var(--navy-2); border-radius:0 0 var(--radius) var(--radius)}
+.leadbox .lbl{color:var(--navy)}
 .tglrow{display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;
   padding:11px 18px; border-top:1px solid var(--line); background:var(--surface-2);
   border-radius:0 0 var(--radius) var(--radius)}
@@ -482,7 +486,8 @@ async function loadAll(){
     N.submissions[s.task_id+'|'+s.participant_id]={
       answers:s.answers||{},evid:s.evid||{},hist:s.versions||[],
       draftAt:(s.answers&&s.answers.__draftAt)||null,
-      submitCount:s.submit_count||0,submittedAt:s.submitted_at,validation:s.validation||null};
+      submitCount:s.submit_count||0,submittedAt:s.submitted_at,
+      validation:s.validation||null, validationLead:s.validation_lead||null};
   });
   (ass.data||[]).forEach(function(a){
     N.assessments[a.participant_id+'|'+a.component]={
@@ -641,6 +646,20 @@ const T=id=>S.tasks.find(x=>x.id===id);
 const MOD=id=>S.modules.find(x=>x.id===id);
 const CP=m=>S.checkpoints.find(c=>c.m===m);
 function canValidate(pid){ const r=role(); if(r==='admin') return true; if(r==='mentor'){ const p=P(pid); return !!p&&p.mentorId===myMentorId(); } return false; }
+/* Penilaian dua lapis hanya berlaku untuk Checkpoint 2, 3, dan 4. */
+function twoTierM(m){ return m>=2 && m<=4; }
+function twoTier(t){ return !!(t && t.scope==='cp' && twoTierM(t.cp)); }
+function canValidateLead(pid){
+  const r=role(); if(r==='admin') return true;
+  if(r==='mentor'){ const p=P(pid); return !!p && p.leadId===myMentorId(); }
+  return false;
+}
+/* Mentor Utama baru boleh menilai setelah Mentor Pendamping menilai kiriman terbaru. */
+function supportSiap(t,s){
+  if(!s||!s.submitCount) return false;
+  const v=s.validation;
+  return !!(v && valScore(t,v) && (v.forN||0) >= s.submitCount);
+}
 function canSubmit(pid){ const r=role(); return r==='admin'||(r==='peserta'&&myPid()===pid); }
 /* Urutan tugas: nomor Urutan dari admin lebih dulu; kalau kosong,
    jatuh ke tenggat, lalu kelompoknya, lalu kodenya. */
@@ -667,22 +686,27 @@ const sub=(t,p)=>S.submissions[subKey(t,p)]||null;
 function subStatus(t,p){
   const s=sub(t,p);
   if(!s||!s.submitCount) return 'belum';
-  const v=s.validation;
-  if(!v||!valScore(T(t),v)) return 'menunggu';
+  const task=T(t), v=s.validation;
+  if(!v||!valScore(task,v)) return 'menunggu';
   if((v.forN||0) < s.submitCount) return 'revisi';
+  if(twoTier(task)){
+    const L=s.validationLead;
+    if(!L||!L.score||(L.forN||0) < s.submitCount) return 'utama';
+  }
   return 'selesai';
 }
 function valScore(task,v){
   if(!v) return null;
   return (task&&task.scope==='mod')?(v.overall||null):(v.score||null);
 }
-const WAIT=st=>st==='menunggu'||st==='revisi';
+const WAIT=st=>st==='menunggu'||st==='revisi'||st==='utama';
 const asKey=(p,m)=>p+'|'+m;
 const assess=(p,m)=>S.assessments[asKey(p,m)]||null;
 const STATUS={
   belum:'<span class="pill flat">Belum submit</span>',
   menunggu:'<span class="pill wait">Menunggu validasi</span>',
   revisi:'<span class="pill wait">Revisi menunggu validasi</span>',
+  utama:'<span class="pill lead">Menunggu Mentor Utama</span>',
   selesai:'<span class="pill done">Selesai</span>'
 };
 
@@ -696,12 +720,32 @@ function pastDueAt(t,iso){ const d=deadlineOf(t); return !!(d&&iso) && String(is
 /* nilai tugas: sudah divalidasi -> nilai mentor;
    belum divalidasi tapi batas sudah lewat -> 1;
    belum divalidasi dan batas belum lewat -> belum ikut dihitung (null). */
+/* Nilai yang berlaku: untuk CP2-4 pakai nilai Mentor Utama bila sudah ada,
+   kalau belum sementara pakai nilai Mentor Pendamping. */
+function effScore(t,s){
+  if(!s) return null;
+  if(twoTier(t)){
+    const L=s.validationLead;
+    if(L && L.score) return L.score;
+  }
+  return valScore(t,s.validation);
+}
+function supScore(t,s){ return s?valScore(t,s.validation):null; }
 function taskScore(tid,pid){
   const t=T(tid), s=sub(tid,pid);
-  const v=s?valScore(t,s.validation):null;
+  const v=effScore(t,s);
   if(v) return v;
-  if(t&&pastDue(t)) return 1;
+  if(t&&pastDue(t)) return 1;   /* batas perhitungan tetap mengacu Mentor Pendamping */
   return null;
+}
+/* nilai komponen versi Mentor Pendamping saja, untuk riwayat di Excel */
+function cpSupScore(pid,m){
+  const vals=tasksOf(m).map(function(t){
+    const s=sub(t.id,pid), v=supScore(t,s);
+    if(v) return v;
+    return pastDue(t)?1:null;
+  }).filter(v=>v!=null);
+  return vals.length?avg(vals):null;
 }
 function scoreList(ts,pid){ return ts.map(t=>taskScore(t.id,pid)).filter(v=>v!=null); }
 function counted(ts,pid){ return scoreList(ts,pid).length; }
@@ -833,9 +877,16 @@ function pendingList(){
   const mine=myMentorId();
   const out=[];
   S.participants.forEach(function(p){
-    if(r==='mentor'&&p.mentorId!==mine) return;
-    const items=S.tasks.filter(t=>WAIT(subStatus(t.id,p.id))).sort(cmpTask);
-    if(items.length) out.push({p:p,n:items.length,first:items[0]});
+    const asSup=(r==='admin')||p.mentorId===mine;
+    const asLead=(r==='admin')||p.leadId===mine;
+    if(!asSup&&!asLead) return;
+    const items=S.tasks.filter(function(t){
+      const st=subStatus(t.id,p.id);
+      if(st==='utama') return asLead;                 /* giliran Mentor Utama */
+      return asSup && (st==='menunggu'||st==='revisi'); /* giliran Mentor Pendamping */
+    }).sort(cmpTask);
+    if(items.length) out.push({p:p,n:items.length,first:items[0],
+      peran:items.every(t=>subStatus(t.id,p.id)==='utama')?'utama':'pendamping'});
   });
   return out.sort((x,y)=>y.n-x.n||x.p.name.localeCompare(y.p.name));
 }
@@ -922,7 +973,8 @@ function viewSummary(){
         '<h3>Menunggu validasi Anda</h3><span class="pill wait">'+pend.reduce((a,b)=>a+b.n,0)+' kiriman</span></div>'+
         '<div class="bd">'+pend.map(x=>'<div class="item spread" style="padding:9px 0">'+
           '<div><strong>'+esc(x.p.name)+'</strong> <span class="small muted">· '+esc(x.p.store||'')+'</span>'+
-          '<div class="small muted">'+x.n+' tugas sudah dikirim dan belum Anda nilai</div></div>'+
+          '<div class="small muted">'+x.n+' tugas menunggu penilaian Anda sebagai Mentor '+
+          (x.peran==='utama'?'Utama':'Pendamping')+'</div></div>'+
           '<a class="btn ghost sm" href="#/peserta/'+x.p.id+'/'+tabOf(x.first)+'">Buka</a></div>').join('')+
         '</div></div>'
     : '';
@@ -1209,7 +1261,12 @@ function viewParticipant(pid,tab,base){
   else if(tab==='mod') body=tabModules(p,base);
   else body=tabCheckpoint(p,Number(tab.replace('cp',''))||1,base);
   const back=r==='peserta'?'':'<a class="small" href="#/peserta">← Semua peserta</a>';
-  const note=(r==='mentor'&&!canValidate(pid))?'<p class="small muted">Anda bukan mentor peserta ini, jadi halaman ini hanya dapat dilihat.</p>':'';
+  let note='';
+  if(r==='mentor'&&!canValidate(pid)){
+    note=canValidateLead(pid)
+      ?'<p class="small muted">Anda Mentor Utama peserta ini. Anda dapat menilai pada Checkpoint 2, 3, dan 4 setelah Mentor Pendamping menilai.</p>'
+      :'<p class="small muted">Anda bukan mentor peserta ini, jadi halaman ini hanya dapat dilihat.</p>';
+  }
   return '<div class="pagehead">'+back+
     '<div class="spread" style="margin-top:6px">'+
       '<div><h1>'+esc(p.name)+'</h1><p>'+esc(p.store)+
@@ -1225,7 +1282,7 @@ function viewParticipant(pid,tab,base){
 }
 
 /* kartu satu tugas, dipakai di tab modul maupun checkpoint */
-function taskCard(p,t,vEd,sEd,showRubric){
+function taskCard(p,t,vEd,sEd,showRubric,lEd){
   const st=subStatus(t.id,p.id), sb=sub(t.id,p.id);
   const last=(sb&&sb.submitCount)?sb:null;
   const cur=(sb&&sb.answers)?sb.answers:{};
@@ -1266,11 +1323,39 @@ function taskCard(p,t,vEd,sEd,showRubric){
   const rate=RATE.map(r=>'<button data-act="score" data-v="'+r.v+'" class="'+(val&&val.score===r.v?'on':'')+'" '+
     (vEd&&last?'':'disabled')+'>'+r.v+' · '+r.label+'</button>').join('');
 
+  /* ---- blok kedua: Mentor Utama, hanya untuk Checkpoint 2 sampai 4 ---- */
+  const dua=twoTier(t);
+  const lead=sb&&sb.validationLead;
+  const siap=supportSiap(t,sb);
+  let leadBlock='';
+  if(dua){
+    const bisa=lEd&&siap;
+    const lrate=RATE.map(r=>'<button data-act="score" data-v="'+r.v+'" class="'+(lead&&lead.score===r.v?'on':'')+'" '+
+      (bisa?'':'disabled')+'>'+r.v+' · '+r.label+'</button>').join('');
+    let lnote;
+    if(lead&&lead.score&&(lead.forN||0)>=((sb&&sb.submitCount)||0))
+      lnote='Dinilai '+fstamp(lead.at)+' oleh '+esc(lead.by||'—')+'. Nilai inilah yang dipakai sebagai nilai tugas ini.';
+    else if(lead&&lead.score)
+      lnote='Nilai '+lead.score+' berasal dari kiriman sebelumnya. Kiriman terbaru perlu dinilai ulang.';
+    else if(!siap)
+      lnote='Menunggu Mentor Pendamping menilai lebih dulu. Selama Mentor Utama belum menilai, nilai Mentor Pendamping yang dipakai sementara.';
+    else
+      lnote='Mentor Pendamping sudah menilai. Giliran Mentor Utama memberi nilai yang berlaku.';
+    leadBlock='<div class="item leadbox" style="border-bottom:0"><div class="lbl">Validasi &amp; penilaian Mentor Utama '+
+        '<span class="small muted" style="font-weight:400">· nilai yang berlaku</span></div>'+
+      '<div class="rate" data-rate="lead:'+t.id+'">'+lrate+'</div>'+
+      '<label class="f" style="margin-top:10px"><span>Catatan Mentor Utama</span>'+
+        '<textarea data-lnote="'+t.id+'" '+(bisa?'':'disabled')+'>'+esc(lead?(lead.note||''):'')+'</textarea></label>'+
+      '<div class="small muted">'+lnote+'</div></div>';
+  }
+
   const periode=t.start?('Periode '+fdate(t.start)+' – '+fdate(t.due)):('Tenggat '+fdate(t.due));
   const over=pastDue(t);
-  const countPill=val?'':(over?'<span class="pill belum">Dihitung 1</span>':'<span class="pill flat">Belum dihitung</span>');
+  const eff=effScore(t,sb);
+  const countPill=eff?'':(over?'<span class="pill belum">Dihitung 1</span>':'<span class="pill flat">Belum dihitung</span>');
   let valNote;
-  if(val) valNote='Divalidasi '+fstamp(val.at)+' oleh '+esc(val.by)+(val.late?' <span class="pill late">Terlambat</span>':'');
+  if(val) valNote='Divalidasi '+fstamp(val.at)+' oleh '+esc(val.by)+(val.late?' <span class="pill late">Terlambat</span>':'')+
+    (dua?' · nilai ini dipakai sementara sampai Mentor Utama menilai':'');
   else if(last&&st==='revisi') valNote='Nilai lama masih berlaku. Kiriman terbaru belum dinilai ulang mentor.';
   else if(last) valNote=over?('Belum divalidasi dan '+deadlineLabel(t)+' sudah lewat, jadi dihitung bernilai 1.')
                            :('Belum divalidasi. Belum ikut dihitung karena '+deadlineLabel(t)+' belum lewat.');
@@ -1287,12 +1372,13 @@ function taskCard(p,t,vEd,sEd,showRubric){
       rubric+
       '<div class="item"><div class="lbl">Pengerjaan &amp; evidence <span class="small muted" style="font-weight:400">· diisi peserta</span></div>'+
         workBlock+'</div>'+
-      '<div class="item" style="border-bottom:0; padding-bottom:0"><div class="lbl">Validasi &amp; penilaian <span class="small muted" style="font-weight:400">· diisi mentor</span></div>'+
+      '<div class="item"'+(dua?'':' style="border-bottom:0; padding-bottom:0"')+'><div class="lbl">Validasi &amp; penilaian'+
+        (dua?' Mentor Pendamping':'')+' <span class="small muted" style="font-weight:400">· diisi mentor</span></div>'+
         '<div class="rate" data-rate="'+t.id+'">'+rate+'</div>'+
         '<label class="f" style="margin-top:10px"><span>Catatan improvement</span>'+
           '<textarea data-vnote="'+t.id+'" '+(vEd&&last?'':'disabled')+'>'+esc(val?val.note:'')+'</textarea></label>'+
         '<div class="small muted">'+valNote+'</div>'+
-      '</div>'+
+      '</div>'+leadBlock+
     '</div>'+(sb?histBlock(t,sb):'')+'</div>';
 }
 
@@ -1477,6 +1563,7 @@ function tabCheckpoint(p,m,base){
   const c=CP(m);
   const a=assess(p.id,m)||{summary:'',follow:'',savedAt:null,late:false};
   const vEd=canValidate(p.id), sEd=canSubmit(p.id);
+  const dua=twoTierM(m), lEd=dua&&canValidateLead(p.id);
   const s=cpScore(p.id,m), rd=readiness(s);
   const ts=tasksOf(m);
   const done=ts.filter(t=>subStatus(t.id,p.id)==='selesai').length;
@@ -1488,7 +1575,9 @@ function tabCheckpoint(p,m,base){
     '<div><div class="small muted">'+esc(c.name)+'</div>'+
       '<div class="small">Jadwal '+fdate(c.start)+' – '+fdate(c.end)+' · '+ts.length+' poin tugas · '+(over?'jadwal sudah lewat':'jadwal belum lewat')+'</div>'+
       '<div class="small muted">'+done+' selesai · '+wait+' menunggu validasi · '+(ts.length-done-wait)+' belum submit</div>'+
-      '<div class="small muted">'+(a.savedAt?('Terakhir dinilai '+fstamp(a.savedAt)+(a.late?' · terlambat':'')):'Belum pernah dinilai mentor')+'</div></div>'+
+      '<div class="small muted">'+(a.savedAt?('Terakhir dinilai '+fstamp(a.savedAt)+(a.late?' · terlambat':'')):'Belum pernah dinilai mentor')+'</div>'+
+      (dua?('<div class="small muted">Nilai Mentor Pendamping '+n1(cpSupScore(p.id,m))+
+        ' · yang berlaku adalah nilai Mentor Utama</div>'):'')+'</div>'+
     '<div style="text-align:right"><div class="score">'+n1(s)+'</div>'+
       '<span class="pill '+rd.cls+'">'+rd.label+'</span>'+
       '<div class="small muted" style="margin-top:4px">'+cnt+' dari '+ts.length+' poin sudah masuk perhitungan</div></div></div></div>';
@@ -1515,11 +1604,12 @@ function tabCheckpoint(p,m,base){
       (role()==='admin'?'Tambahkan poin tugas untuk checkpoint ini dari menu Poin Tugas Checkpoint.':'Admin program belum menetapkan poin tugas untuk checkpoint ini.')+'</div></div>';
   }
 
-  const cards=ts.map(t=>taskCard(p,t,vEd,sEd,false)).join('');
+  const cards=ts.map(t=>taskCard(p,t,vEd,sEd,false,lEd)).join('');
   const closing='<div class="card"><div class="hd"><h3>Kesimpulan mentor untuk checkpoint ini</h3></div><div class="bd">'+
     '<label class="f"><span>Kesimpulan</span><textarea id="cp_sum" '+(vEd?'':'disabled')+'>'+esc(a.summary||'')+'</textarea></label>'+
-    '<label class="f"><span>Tindak lanjut yang disarankan</span><textarea id="cp_follow" '+(vEd?'':'disabled')+'>'+esc(a.follow||'')+'</textarea></label></div>'+
-    (vEd?'<div class="savebar"><span class="small muted">Nilai dan catatan dapat diubah kapan saja. Waktu validasi tercatat otomatis.</span>'+
+    '<label class="f"><span>Tindak lanjut yang disarankan</span><textarea id="cp_follow" '+(vEd?'':'disabled')+'>'+esc(a.follow||'')+'</textarea></label>'+
+    (lEd&&!vEd?'<p class="small muted" style="margin:0">Kesimpulan ini diisi Mentor Pendamping. Tombol simpan di bawah menyimpan nilai Mentor Utama Anda.</p>':'')+'</div>'+
+    ((vEd||lEd)?'<div class="savebar"><span class="small muted">Nilai dan catatan dapat diubah kapan saja. Waktu validasi tercatat otomatis.</span>'+
       '<button class="btn" data-act="savecp" data-p="'+p.id+'" data-m="'+m+'">Simpan perubahan</button></div>':'')+'</div>';
 
   return head+pillarBlock+cards+closing;
@@ -1823,8 +1913,14 @@ function buildWordDoc(pid,key,urls){
         '<p style="'+LBL+'">EVIDENCE</p>'+
         '<span style="font-size:8.5pt">'+(s.submitCount?evRingkas(t,s,urls):'<span style="color:#888">belum ada lampiran</span>')+'</span></td></tr>'+
       '<tr><td align="center" style="'+TD+';'+GREY+';height:46pt;text-align:center">'+
-        '<p style="'+LBL+'">MENTOR UTAMA</p>'+kotakIsian()+'</td>'+
-      '<td style="'+TD+';'+GREY+'"><p style="'+LBL+'">KETERANGAN MENTOR UTAMA</p></td></tr>';
+        '<p style="'+LBL+'">MENTOR UTAMA</p>'+
+        ((s.validationLead&&s.validationLead.score)
+          ?('<p style="'+NUM+'">'+s.validationLead.score+'</p>')
+          :kotakIsian())+'</td>'+
+      '<td style="'+TD+';'+GREY+'"><p style="'+LBL+'">KETERANGAN MENTOR UTAMA</p>'+
+        ((s.validationLead&&s.validationLead.note)
+          ?('<span style="font-size:8.5pt">'+esc(s.validationLead.note)+'</span>')
+          :'')+'</td></tr>';
   });
 
   const catatanKomponen=(a&&(a.summary||a.follow))
@@ -1990,7 +2086,9 @@ function exportExcel(){
               ' · Belum Siap '+hitung.belum+' · Belum dinilai '+hitung.none)],
       [xjudul('Cara baca',{bold:true}),
        xjudul('Nilai berskala 1–3. Kolom "dinilai" berisi jumlah tugas yang sudah divalidasi mentor '+
-              'dibanding seluruh tugas pada komponen itu — hijau lengkap, kuning sebagian, merah belum ada.')],
+              'dibanding seluruh tugas pada komponen itu — hijau lengkap, kuning sebagian, merah belum ada. '+
+              'Mulai CP2, nilai yang berlaku adalah nilai Mentor Utama; kolom "pendamping" menyimpan nilai '+
+              'Mentor Pendamping sebagai riwayat.')],
       []
     ];
 
@@ -2000,7 +2098,10 @@ function exportExcel(){
       .forEach(h=>kepala.push([h,XHEAD.id]));
     COMPKEYS.forEach(function(k){
       const nm=(k==='mod')?'Tugas Modul':('CP'+k.replace('cp',''));
-      kepala.push([nm,XHEAD.komp[k]], [nm+' — dinilai',XHEAD.komp[k]]);
+      const m=Number(k.replace('cp',''));
+      kepala.push([nm,XHEAD.komp[k]]);
+      if(twoTierM(m)) kepala.push([nm+' — pendamping',XHEAD.komp[k]]);
+      kepala.push([nm+' — dinilai',XHEAD.komp[k]]);
     });
     kepala.push(['Nilai Total',XHEAD.total], ['Status',XHEAD.total]);
     const barisKepala=rows.length;
@@ -2024,6 +2125,12 @@ function exportExcel(){
         const wp=progresWarna(done,ts.length);
         baris.push(xcell(c.score==null?'—':Number(c.score.toFixed(2)),
           {bg:wn.bg,tx:wn.tx,bold:true,align:'center',dua:true}));
+        const m=Number(c.key.replace('cp',''));
+        if(twoTierM(m)){
+          const sup=cpSupScore(p.id,m);
+          baris.push(xcell(sup==null?'—':Number(sup.toFixed(2)),
+            {bg:XC.kosongBg,tx:XC.kosongTx,align:'center',dua:true}));
+        }
         baris.push(xcell(ts.length?(done+' / '+ts.length):'—',
           {bg:wp.bg,tx:wp.tx,align:'center'}));
       });
@@ -2037,7 +2144,10 @@ function exportExcel(){
     const ws=XLSX.utils.aoa_to_sheet(rows);
     const kol=kepala.length;
     ws['!cols']=[{wch:5},{wch:30},{wch:24},{wch:22},{wch:22}]
-      .concat(COMPKEYS.reduce(a=>a.concat([{wch:13},{wch:13}]),[]))
+      .concat(COMPKEYS.reduce(function(acc,k){
+        const m=Number(k.replace('cp',''));
+        return acc.concat(twoTierM(m)?[{wch:13},{wch:15},{wch:13}]:[{wch:13},{wch:13}]);
+      },[]))
       .concat([{wch:12},{wch:20}]);
     ws['!rows']=rows.map((_,i)=>i===barisKepala?{hpt:30}:{hpt:18});
     ws['!autofilter']={ref:XLSX.utils.encode_range(
@@ -2630,36 +2740,67 @@ async function saveCPTask(tid,pid,kirim){
 
 function saveCPValidations(pid,m){
   const now=new Date().toISOString();
+  const sup=canValidate(pid);
+  const lead=twoTierM(m)&&canValidateLead(pid);
   const updates=[];
+  let nSup=0, nLead=0;
   tasksOf(m).forEach(function(t){
     const cur=S.submissions[subKey(t.id,pid)];
     if(!cur||!cur.submitCount) return;
-    const grp=document.querySelector('[data-rate="'+t.id+'"]');
-    const on=grp?grp.querySelector('button.on'):null;
-    const noteEl=document.querySelector('[data-vnote="'+t.id+'"]');
-    const note=noteEl?noteEl.value.trim():'';
-    if(!on&&!cur.validation) return;
-    const v={
-      score:on?Number(on.dataset.v):cur.validation.score,
-      note:note, at:now, by:ME.name, late:isLateCP(m,now), forN:cur.submitCount
-    };
-    const hist=(cur.hist||[]).map(e=>e.n===cur.submitCount?Object.assign({},e,{validation:v}):e);
-    updates.push({tid:t.id,validation:v,hist:hist});
+    const patch={};
+
+    if(sup){
+      const grp=document.querySelector('[data-rate="'+t.id+'"]');
+      const on=grp?grp.querySelector('button.on'):null;
+      const noteEl=document.querySelector('[data-vnote="'+t.id+'"]');
+      if(on||cur.validation){
+        const v={
+          score:on?Number(on.dataset.v):cur.validation.score,
+          note:noteEl?noteEl.value.trim():'', at:now, by:ME.name,
+          late:isLateCP(m,now), forN:cur.submitCount
+        };
+        patch.validation=v;
+        patch.versions=(cur.hist||[]).map(e=>e.n===cur.submitCount?Object.assign({},e,{validation:v}):e);
+        nSup++;
+      }
+    }
+
+    if(lead && supportSiap(t,cur)){
+      const grp=document.querySelector('[data-rate="lead:'+t.id+'"]');
+      const on=grp?grp.querySelector('button.on'):null;
+      const noteEl=document.querySelector('[data-lnote="'+t.id+'"]');
+      const L=cur.validationLead;
+      if(on||L){
+        patch.validation_lead={
+          score:on?Number(on.dataset.v):L.score,
+          note:noteEl?noteEl.value.trim():'', at:now, by:ME.name,
+          late:isLateCP(m,now), forN:cur.submitCount
+        };
+        nLead++;
+      }
+    }
+
+    if(Object.keys(patch).length) updates.push({tid:t.id,patch:patch});
   });
+
   const sumEl=document.getElementById('cp_sum'), fuEl=document.getElementById('cp_follow');
   tx(async function(){
     for(const u of updates){
-      const {error}=await SB.from('submissions').update({validation:u.validation,versions:u.hist})
+      const {error}=await SB.from('submissions').update(u.patch)
         .eq('task_id',u.tid).eq('participant_id',pid);
       if(error) throw error;
     }
-    const {error}=await SB.from('assessments').upsert({
-      participant_id:pid, component:String(m),
-      summary:sumEl?sumEl.value.trim():'', follow_up:fuEl?fuEl.value.trim():'',
-      saved_at:now, late:isLateCP(m,now)
-    },{onConflict:'participant_id,component'});
-    if(error) throw error;
-  }, updates.length?('Penilaian tersimpan untuk '+updates.length+' tugas.'):'Catatan tersimpan. Belum ada nilai yang dipilih.');
+    if(sup){
+      const {error}=await SB.from('assessments').upsert({
+        participant_id:pid, component:String(m),
+        summary:sumEl?sumEl.value.trim():'', follow_up:fuEl?fuEl.value.trim():'',
+        saved_at:now, late:isLateCP(m,now)
+      },{onConflict:'participant_id,component'});
+      if(error) throw error;
+    }
+  }, (nSup||nLead)
+     ? ('Tersimpan'+(nSup?(' · '+nSup+' nilai Mentor Pendamping'):'')+(nLead?(' · '+nLead+' nilai Mentor Utama'):'')+'.')
+     : 'Catatan tersimpan. Belum ada nilai yang dipilih.');
 }
 
 /* ---------- mulai ---------- */
