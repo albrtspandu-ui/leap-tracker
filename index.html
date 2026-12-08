@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
-<meta name="app-build" content="2026-12-08.0413">
+<meta name="app-build" content="2026-12-08.1150">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LEAP Batch 5 — Readiness Tracker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -491,7 +491,8 @@ async function loadAll(){
   });
   (ass.data||[]).forEach(function(a){
     N.assessments[a.participant_id+'|'+a.component]={
-      summary:a.summary||'',follow:a.follow_up||'',savedAt:a.saved_at,late:!!a.late};
+      summary:a.summary||'',follow:a.follow_up||'',savedAt:a.saved_at,late:!!a.late,
+      leadSummary:a.lead_summary||'',leadFollow:a.lead_follow_up||'',leadSavedAt:a.lead_saved_at};
   });
   N.timeline.items=(tl.data||[]).map(i=>({id:i.id,g:i.grp,row:i.row_label,
     start:String(i.start_date).slice(0,10),end:String(i.end_date).slice(0,10),
@@ -1605,10 +1606,22 @@ function tabCheckpoint(p,m,base){
   }
 
   const cards=ts.map(t=>taskCard(p,t,vEd,sEd,false,lEd)).join('');
+  const leadClosing=dua
+    ? ('<div class="item leadbox" style="border-bottom:0">'+
+       '<div class="lbl">Kesimpulan Mentor Utama <span class="small muted" style="font-weight:400">· untuk checkpoint ini</span></div>'+
+       '<label class="f" style="margin-top:8px"><span>Kesimpulan</span>'+
+         '<textarea id="cp_lsum" '+(lEd?'':'disabled')+'>'+esc(a.leadSummary||'')+'</textarea></label>'+
+       '<label class="f"><span>Tindak lanjut yang disarankan</span>'+
+         '<textarea id="cp_lfollow" '+(lEd?'':'disabled')+'>'+esc(a.leadFollow||'')+'</textarea></label>'+
+       '<div class="small muted">'+(a.leadSavedAt?('Terakhir disimpan '+fstamp(a.leadSavedAt)):'Belum diisi Mentor Utama')+'</div></div>')
+    : '';
   const closing='<div class="card"><div class="hd"><h3>Kesimpulan mentor untuk checkpoint ini</h3></div><div class="bd">'+
-    '<label class="f"><span>Kesimpulan</span><textarea id="cp_sum" '+(vEd?'':'disabled')+'>'+esc(a.summary||'')+'</textarea></label>'+
+    '<div class="item"'+(dua?'':' style="border-bottom:0; padding-bottom:0"')+'>'+
+    (dua?'<div class="lbl">Kesimpulan Mentor Pendamping</div>':'')+
+    '<label class="f"'+(dua?' style="margin-top:8px"':'')+'><span>Kesimpulan</span><textarea id="cp_sum" '+(vEd?'':'disabled')+'>'+esc(a.summary||'')+'</textarea></label>'+
     '<label class="f"><span>Tindak lanjut yang disarankan</span><textarea id="cp_follow" '+(vEd?'':'disabled')+'>'+esc(a.follow||'')+'</textarea></label>'+
-    (lEd&&!vEd?'<p class="small muted" style="margin:0">Kesimpulan ini diisi Mentor Pendamping. Tombol simpan di bawah menyimpan nilai Mentor Utama Anda.</p>':'')+'</div>'+
+    '<div class="small muted">'+(a.savedAt?('Terakhir disimpan '+fstamp(a.savedAt)):'Belum diisi Mentor Pendamping')+'</div></div>'+
+    leadClosing+'</div>'+
     ((vEd||lEd)?'<div class="savebar"><span class="small muted">Nilai dan catatan dapat diubah kapan saja. Waktu validasi tercatat otomatis.</span>'+
       '<button class="btn" data-act="savecp" data-p="'+p.id+'" data-m="'+m+'">Simpan perubahan</button></div>':'')+'</div>';
 
@@ -1637,11 +1650,13 @@ function tabSummary(p,base){
   }).join('');
   const notes=['mod',1,2,3,4].map(function(k){
     const a=assess(p.id,k);
-    if(!a||(!a.summary&&!a.follow)) return '';
+    if(!a||(!a.summary&&!a.follow&&!a.leadSummary&&!a.leadFollow)) return '';
     const label=k==='mod'?'Tugas Modul':CP(k).name;
     return '<div class="item"><div class="lbl">'+esc(label)+'</div>'+
-      (a.summary?'<p class="small" style="margin:0 0 4px"><strong>Kesimpulan.</strong> '+esc(a.summary)+'</p>':'')+
-      (a.follow?'<p class="small" style="margin:0"><strong>Tindak lanjut.</strong> '+esc(a.follow)+'</p>':'')+'</div>';
+      (a.summary?'<p class="small" style="margin:0 0 4px"><strong>Pendamping.</strong> '+esc(a.summary)+'</p>':'')+
+      (a.follow?'<p class="small" style="margin:0 0 4px"><strong>Tindak lanjut.</strong> '+esc(a.follow)+'</p>':'')+
+      (a.leadSummary?'<p class="small" style="margin:0 0 4px"><strong>Mentor Utama.</strong> '+esc(a.leadSummary)+'</p>':'')+
+      (a.leadFollow?'<p class="small" style="margin:0"><strong>Tindak lanjut Mentor Utama.</strong> '+esc(a.leadFollow)+'</p>':'')+'</div>';
   }).join('');
   const pil2=(p.pillars2||[]).filter(Boolean), pil3=(p.pillars3||[]).filter(Boolean);
   const expCard=(role()==='admin')
@@ -1923,10 +1938,14 @@ function buildWordDoc(pid,key,urls){
           :'')+'</td></tr>';
   });
 
-  const catatanKomponen=(a&&(a.summary||a.follow))
+  const catatanKomponen=((a&&(a.summary||a.follow))
     ? ('<p style="margin:8pt 0 0;font-size:9pt"><b>Catatan Mentor Pendamping untuk komponen ini.</b> '+
        esc(a.summary||'')+(a.follow?(' <i>Tindak lanjut: '+esc(a.follow)+'</i>'):'')+'</p>')
-    : '';
+    : '')+
+    ((a&&(a.leadSummary||a.leadFollow))
+    ? ('<p style="margin:4pt 0 0;font-size:9pt"><b>Catatan Mentor Utama untuk komponen ini.</b> '+
+       esc(a.leadSummary||'')+(a.leadFollow?(' <i>Tindak lanjut: '+esc(a.leadFollow)+'</i>'):'')+'</p>')
+    : '');
 
   return '\ufeff<html xmlns:o="urn:schemas-microsoft-com:office:office" '+
     'xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">'+
@@ -2784,6 +2803,7 @@ function saveCPValidations(pid,m){
   });
 
   const sumEl=document.getElementById('cp_sum'), fuEl=document.getElementById('cp_follow');
+  const lsumEl=document.getElementById('cp_lsum'), lfuEl=document.getElementById('cp_lfollow');
   tx(async function(){
     for(const u of updates){
       const {error}=await SB.from('submissions').update(u.patch)
@@ -2795,6 +2815,14 @@ function saveCPValidations(pid,m){
         participant_id:pid, component:String(m),
         summary:sumEl?sumEl.value.trim():'', follow_up:fuEl?fuEl.value.trim():'',
         saved_at:now, late:isLateCP(m,now)
+      },{onConflict:'participant_id,component'});
+      if(error) throw error;
+    }
+    if(lead&&(lsumEl||lfuEl)){
+      const {error}=await SB.from('assessments').upsert({
+        participant_id:pid, component:String(m),
+        lead_summary:lsumEl?lsumEl.value.trim():'', lead_follow_up:lfuEl?lfuEl.value.trim():'',
+        lead_saved_at:now
       },{onConflict:'participant_id,component'});
       if(error) throw error;
     }
