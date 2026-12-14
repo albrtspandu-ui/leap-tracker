@@ -748,6 +748,19 @@ function cpSupScore(pid,m){
   }).filter(v=>v!=null);
   return vals.length?avg(vals):null;
 }
+/* nilai komponen versi Mentor Utama saja, dari tugas yang sudah ia nilai */
+function cpLeadScore(pid,m){
+  const vals=tasksOf(m).map(function(t){
+    const s=sub(t.id,pid);
+    return (s&&s.validationLead&&s.validationLead.score)?s.validationLead.score:null;
+  }).filter(v=>v!=null);
+  return vals.length?avg(vals):null;
+}
+function cpLeadCount(pid,m){
+  return tasksOf(m).filter(function(t){
+    const s=sub(t.id,pid); return !!(s&&s.validationLead&&s.validationLead.score);
+  }).length;
+}
 function scoreList(ts,pid){ return ts.map(t=>taskScore(t.id,pid)).filter(v=>v!=null); }
 function counted(ts,pid){ return scoreList(ts,pid).length; }
 function modScore(pid){ const v=scoreList(allModTasks(),pid); return v.length?avg(v):null; }
@@ -1677,7 +1690,9 @@ function tabSummary(p,base){
       '<div class="card"><div class="bd"><h3>Pilar yang dikerjakan</h3>'+
         '<p class="small" style="margin-bottom:4px"><strong>Checkpoint 2 — 3 pilar prioritas.</strong> '+(pil2.length?esc(pil2.join(' · ')):'<span class="muted">belum diisi peserta</span>')+'</p>'+
         '<p class="small"><strong>Checkpoint 3 — 4 pilar sisanya.</strong> '+(pil3.length?esc(pil3.join(' · ')):'<span class="muted">belum diisi peserta</span>')+'</p></div></div>'+
-      '<div class="card"><div class="hd"><h3>Catatan mentor</h3></div><div class="bd">'+
+      '<div class="card"><div class="hd"><h3>Catatan mentor</h3>'+
+        '<button class="btn ghost sm" data-act="exprecap" data-p="'+p.id+'">Unduh rangkuman (Word)</button></div><div class="bd">'+
+        '<p class="small muted" style="margin-top:0">Satu halaman, satu tabel: nilai dan komentar Mentor Pendamping berdampingan dengan nilai dan komentar Mentor Utama.</p>'+
         (notes||'<p class="muted small">Belum ada kesimpulan mentor di komponen mana pun.</p>')+'</div></div>'+
     '</div>';
 }
@@ -2004,6 +2019,94 @@ function buildWordDoc(pid,key,urls){
   '</body></html>';
 }
 
+/* ============================================================
+   Rangkuman penilaian dan catatan mentor — satu berkas Word
+   per peserta, memuat nilai Mentor Pendamping, nilai Mentor
+   Utama, nilai berlaku, serta seluruh kesimpulan mentor.
+   ============================================================ */
+function buildRecapDoc(pid){
+  const p=P(pid), mn=M(p.mentorId), lead=M(p.leadId);
+  const sc=totalScore(pid), rd=readiness(sc);
+  const NB ='text-align:center;font-size:13pt;font-weight:bold;color:#1b3a6b';
+  const KOM='font-size:8.5pt';
+
+  let baris='';
+  COMPKEYS.forEach(function(k){
+    const isMod=k==='mod', m=isMod?null:Number(k.replace('cp',''));
+    const dua=!isMod&&twoTierM(m);
+    const a=assess(pid,compAssessKey(k))||{};
+    const sup=isMod?modScore(pid):cpSupScore(pid,m);
+    const lsc=dua?cpLeadScore(pid,m):null;
+    const teks=function(kes,lanjut){
+      if(!kes&&!lanjut) return '<i style="color:#999">belum ada komentar</i>';
+      return (kes?('<p style="margin:0">'+esc(kes)+'</p>'):'')+
+        (lanjut?('<p style="margin:2pt 0 0"><b>Tindak lanjut.</b> '+esc(lanjut)+'</p>'):'');
+    };
+    baris+='<tr>'+
+      '<td style="'+TD+'"><b>'+esc(compLabel(k))+'</b></td>'+
+      '<td style="'+TD+';'+NB+'">'+n1(sup)+'</td>'+
+      '<td style="'+TD+';'+KOM+'">'+teks(a.summary,a.follow)+'</td>'+
+      (dua
+        ? ('<td style="'+TD+';'+NB+';'+GREY+'">'+n1(lsc)+'</td>'+
+           '<td style="'+TD+';'+KOM+';'+GREY+'">'+teks(a.leadSummary,a.leadFollow)+'</td>')
+        : ('<td colspan="2" style="'+TD+';'+GREY+';'+KET+';text-align:center">tidak dinilai Mentor Utama</td>'))+
+      '</tr>';
+  });
+  baris+='<tr><td style="'+TD+';background:#1b3a6b;color:#fff"><b>NILAI KESIAPAN TOTAL</b></td>'+
+    '<td colspan="4" style="'+TD+';background:#eef3fa">'+
+      '<span style="font-size:15pt;font-weight:bold;color:#1b3a6b">'+(sc==null?'—':n1(sc))+'</span> '+
+      '<span style="font-size:11pt;font-weight:bold;color:#c8102e">'+esc(rd.label.toUpperCase())+'</span>'+
+      ' <span style="'+KET+'">— rata-rata nilai yang berlaku dari lima komponen, skala 1&#8211;3</span></td></tr>';
+
+  return '﻿<html xmlns:o="urn:schemas-microsoft-com:office:office" '+
+    'xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">'+
+  '<head><meta charset="utf-8"><title>'+esc('Rangkuman — '+p.name)+'</title>'+
+  '<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View></w:WordDocument></xml><![endif]-->'+
+  '<style>@page{size:21cm 29.7cm;margin:1.3cm 1.4cm}'+
+  'body{font-family:Arial,sans-serif;font-size:9.5pt;color:#111}p{margin:0 0 4pt}'+
+  'table{border-collapse:collapse;width:100%}'+
+  '</style></head><body>'+
+
+  '<p style="font-size:12.5pt;font-weight:bold;color:#1b3a6b;margin:0">'+
+    'LEAP BATCH 5 &#183; RANGKUMAN PENILAIAN DAN CATATAN MENTOR</p>'+
+  '<p style="font-size:10.5pt;font-weight:bold;color:#c8102e;margin:0 0 4pt">'+esc(p.name.toUpperCase())+'</p>'+
+  '<p style="'+KET+';margin:0 0 8pt">'+esc(p.store||'')+
+    ' &#183; Mentor Pendamping '+esc(mn?mn.name:'belum ditetapkan')+
+    ' &#183; Mentor Utama '+esc(lead?lead.name:'belum ditetapkan')+
+    ' &#183; diunduh '+esc(fstamp(new Date().toISOString()))+' oleh '+esc(ME?ME.name:'')+'</p>'+
+
+  '<table style="'+TBL+'">'+
+    '<tr><th rowspan="2" width="16%" style="'+TH+';vertical-align:middle">Komponen</th>'+
+      '<th colspan="2" style="'+TH+';text-align:center">Mentor Pendamping</th>'+
+      '<th colspan="2" style="'+TH+';text-align:center">Mentor Utama</th></tr>'+
+    '<tr><th width="8%" style="'+TH+';text-align:center">Nilai</th>'+
+      '<th width="34%" style="'+TH+'">Komentar</th>'+
+      '<th width="8%" style="'+TH+';text-align:center">Nilai</th>'+
+      '<th width="34%" style="'+TH+'">Komentar</th></tr>'+
+    baris+'</table>'+
+  '<p style="'+KET+';margin-top:4pt">Pada Checkpoint 2 sampai 4 nilai yang berlaku adalah nilai Mentor Utama; '+
+    'nilai Mentor Pendamping tercatat sebagai riwayat. Pada Tugas Modul dan Checkpoint 1 yang berlaku nilai Mentor Pendamping. '+
+    'Tugas yang batasnya sudah lewat namun belum divalidasi dihitung bernilai 1.</p>'+
+  '</body></html>';
+}
+
+function exportRecap(pid){
+  const p=P(pid); if(!p) return;
+  try{
+    const blob=new Blob([buildRecapDoc(pid)],{type:'application/msword;charset=utf-8'});
+    const slug=s=>String(s).replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'');
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download='LEAP5_Rangkuman_'+slug(p.name)+'_'+today()+'.doc';
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+    toast('Rangkuman penilaian '+p.name+' diunduh.');
+  }catch(e){
+    console.error(e);
+    alert('Gagal membuat rangkuman: '+(e.message||e));
+  }
+}
+
 async function exportWord(pid,key){
   const p=P(pid); if(!p) return;
   if(COMPKEYS.indexOf(key)<0) key='mod';
@@ -2270,6 +2373,7 @@ function act(a,el){
     case 'toghist': OPEN['h:'+d.t]=!OPEN['h:'+d.t]; render(); break;
     case 'viewfile': viewFile(d.path,d.nm,d.mime); break;
     case 'expword': exportWord(d.p,d.c); break;
+    case 'exprecap': exportRecap(d.p); break;
     case 'expxls': exportExcel(); break;
     case 'drafmod': saveModTask(d.t,d.p,false); break;
     case 'drafcp': saveCPTask(d.t,d.p,false); break;
